@@ -49,6 +49,12 @@ active experiments, pending decisions) — everything stable lives here.
   the autonomous `com.igengine.exposurewatchdog` launchd job (independent of
   this monitoring loop — see AGENTS.md). Still flag it here too; this loop is
   the one that can reason about *why* and whether to propose a fix.
+- `exposure-cap blocks N` in the digest 17F line (Phase 18, live 2026-07-07):
+  the engine now REJECTS 3rd same-direction legs per instrument and trades
+  pushing net USD-direction exposure past 3 legs. Blocks are normal, desired
+  behaviour — report the count and what was blocked (grep `Correlated-exposure
+  cap` in the log), don't escalate. If a pyramid ≥3 legs or ≥4 net USD legs
+  still APPEARS in open positions, the cap failed — escalate that.
 - Signals repeatedly blocked (H1 gate, trading hours) — count them; they feed
   the standing investigation queue.
 

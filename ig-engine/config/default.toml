@@ -30,6 +30,8 @@ max_daily_loss_pct = 2.0
 max_weekly_drawdown_pct = 5.0
 max_open_positions = 9
 max_positions_per_instrument = 3   # Allow up to 3 concurrent positions per epic (size scaled down proportionally)
+max_same_direction_per_instrument = 2  # Phase 18 cap A: max same-direction legs per epic (3-leg pyramids cascaded 5x, 2026-06-24..07-06). 0 = off
+max_net_usd_direction_legs = 3         # Phase 18 cap B: max net USD-direction legs across USDJPY/EURUSD/GBPUSD/AUDUSD (07-03: 5 legs = one -939 bet). 0 = off
 max_correlated_positions = 1
 max_margin_usage_pct = 20.0
 min_risk_reward = 2.5
