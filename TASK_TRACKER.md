@@ -1,6 +1,6 @@
 # TASK_TRACKER.md — IG Trading Engine
 
-**Last updated:** 2026-06-30 (Incident RECURRED: Lightstreamer feed died at the 06-26 Fri close, no reconnect at the Sun reopen — engine blind ~3.5 days; the agent monitoring loop that should have caught it had also stalled. Fixed with an autonomous OS-level feed watchdog (launchd `com.igengine.feedwatchdog`, every 2 min). ⛔ PARAMETER FREEZE still in effect until 2026-07-03)
+**Last updated:** 2026-07-07 (Phase 18: correlated-exposure caps live, user-approved — max 2 same-direction legs/instrument + max 3 net USD-direction legs across FX majors. Freeze ended 2026-07-03; this was the #1 freeze-end item after 5 live cascade instances 06-24→07-06 totalling ~−4,180. Also: feed watchdog scored its first fully autonomous production save Mon 07-06 20:24 UTC.)
 **Current phase:** Production-ready + Active trading. VOLATILE regime live + cooldown system. Concurrent multi-position mode live. H1 gate dual bypass (cold-start + zero-signal).
 **Current focus:** 🤖 Engine live & trading | 📊 Multi-position mode: max 3/instrument at 1/3 size | 🔄 Regime cooldown active (7-day VOLATILE → relaxed SL/TP) | 🕐 Trading hours: 07:00–20:00 UTC only | 🚪 H1 gate: VOLATILE bypass for 0-signal & cold-start
 
@@ -33,6 +33,29 @@ streaming shutdown when no tick for N min → force a fresh reconnect). Depends 
 `lightstreamer-client` 0.1.x crate honoring the shutdown notify mid-blocked-read; needs weekend
 validation and conservative thresholds to avoid false-positive reconnect storms. The monitoring
 auto-restart is the reliable backstop until then.
+
+---
+
+## Phase 18 — Correlated-Exposure Caps (✅ 2026-07-07, user-approved, freeze-end item #1)
+
+> **The pattern:** every major loss episode 2026-06-24 → 2026-07-06 was ONE directional opinion
+> entered 3–5× that stopped out as a single cascade: USDJPY −716 (06-24), GOLD −736 (06-25),
+> USDJPY −911 (07-01), USD-short 5-leg −939 (07-03), GOLD 3-leg −879 (07-06). The old
+> `check_correlated_pairs` map never covered USDJPY↔EURUSD and ignores direction entirely;
+> `max_positions_per_instrument=3` is exactly why pyramids stop at 3 legs. The OS exposure
+> watchdog (PR #12) Telegram-flagged each instance hours ahead — detection existed, nothing blocked.
+
+**Shipped:** `check_trade` Layer 4b (`risk/mod.rs::check_correlated_exposure`), config-driven:
+- **Cap A** `max_same_direction_per_instrument = 2` — rejects the 3rd same-direction leg per epic.
+- **Cap B** `max_net_usd_direction_legs = 3` — rejects trades pushing |net USD legs| past 3 across
+  USDJPY/EURUSD/GBPUSD/AUDUSD (sign map in sync with `scripts/exposure_watchdog.sh`);
+  exposure-reducing trades always allowed.
+- Rejections log `Correlated-exposure cap:`; digest 17F line shows `exposure-cap blocks N`.
+- Unit tests replay the 07-03 book shape (3 tests); `default.toml` keys explicit; 0 = disable.
+
+**Expected impact:** on the five recorded instances the caps cut each cascade ~40–60% while first
+and second entries (where trend profit concentrates) are untouched. Evaluate per-instance at the
+next weekly review.
 
 ---
 

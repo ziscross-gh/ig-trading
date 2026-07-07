@@ -138,6 +138,14 @@ fn default_max_positions_per_instrument() -> usize {
     3
 }
 
+fn default_max_same_direction_per_instrument() -> usize {
+    2
+}
+
+fn default_max_net_usd_direction_legs() -> usize {
+    3
+}
+
 /// Risk management configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -152,6 +160,22 @@ pub struct RiskConfig {
     /// each trade is 1/3 normal size, allowing up to 3 entries on the same epic.
     #[serde(default = "default_max_positions_per_instrument")]
     pub max_positions_per_instrument: usize,
+    /// Correlated-exposure cap A (Phase 18, 2026-07-07): maximum concurrent
+    /// SAME-DIRECTION positions per instrument. Five live cascades between
+    /// 2026-06-24 and 2026-07-06 came from 3-leg same-direction pyramids
+    /// stopping out together on one reversal; this caps the stack at 2.
+    /// Opposite-direction legs are NOT counted (max_positions_per_instrument
+    /// still governs the overall per-epic total). 0 disables the check.
+    #[serde(default = "default_max_same_direction_per_instrument")]
+    pub max_same_direction_per_instrument: usize,
+    /// Correlated-exposure cap B (Phase 18, 2026-07-07): maximum NET
+    /// USD-direction legs across the FX majors (USDJPY/EURUSD/GBPUSD/AUDUSD).
+    /// Buying USDJPY and selling EURUSD are the SAME USD-long bet — on
+    /// 2026-07-03 five such legs stopped together for -939. Trades that
+    /// would push |net legs| beyond this cap are rejected; exposure-REDUCING
+    /// trades are always allowed. 0 disables the check.
+    #[serde(default = "default_max_net_usd_direction_legs")]
+    pub max_net_usd_direction_legs: usize,
     pub max_correlated_positions: usize,
     pub max_margin_usage_pct: f64,
     pub min_risk_reward: f64, // Minimum risk:reward ratio
@@ -194,6 +218,8 @@ impl Default for RiskConfig {
             max_daily_trades: 20,
             max_open_positions: 9,
             max_positions_per_instrument: 3,
+            max_same_direction_per_instrument: 2,
+            max_net_usd_direction_legs: 3,
             max_correlated_positions: 1,
             max_margin_usage_pct: 20.0,
             min_risk_reward: 2.0,
@@ -554,6 +580,18 @@ impl RiskManager {
             return RiskVerdict::Rejected(e);
         }
 
+        // Layer 4b: Correlated-exposure caps (Phase 18, 2026-07-07).
+        // Every major loss episode 2026-06-24 → 2026-07-06 (USDJPY -716, GOLD
+        // -736, USDJPY -911, USD-short -939, GOLD -879) was ONE directional
+        // bet entered 3-5x that stopped out as a single cascade. The pair map
+        // above never covered USDJPY↔EURUSD and ignores direction; this layer
+        // caps same-direction stacking per instrument AND net USD-direction
+        // exposure across the FX majors.
+        if let Err(e) = self.check_correlated_exposure(epic, direction, open_positions) {
+            warn!("{}", e);
+            return RiskVerdict::Rejected(e);
+        }
+
         // Layer 5: Trade Validation
         // Stop loss must be set and valid
         if stop_loss <= 0.0 {
@@ -730,6 +768,72 @@ impl RiskManager {
                     return Err(format!(
                         "Correlated pair already open: {} correlates with {}",
                         epic, pos.epic
+                    ));
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// USD sign for the FX majors: +1 when a BUY of the pair is USD-long
+    /// (USD is the base currency, e.g. USDJPY), -1 when a BUY is USD-short
+    /// (USD is the quote currency, e.g. EURUSD). None for non-FX epics.
+    /// Must stay in sync with FX_USD_SIGN in scripts/exposure_watchdog.sh.
+    fn usd_sign(epic: &str) -> Option<i32> {
+        match epic {
+            "CS.D.USDJPY.CSD.IP" => Some(1),
+            "CS.D.EURUSD.CSD.IP" | "CS.D.GBPUSD.CSD.IP" | "CS.D.AUDUSD.CSD.IP" => Some(-1),
+            _ => None,
+        }
+    }
+
+    /// Correlated-exposure caps (Phase 18, 2026-07-07). See RiskConfig docs.
+    /// Cap A: max same-direction legs per instrument (default 2).
+    /// Cap B: max net USD-direction legs across FX majors (default 3);
+    /// exposure-reducing trades are always allowed.
+    fn check_correlated_exposure(
+        &self,
+        epic: &str,
+        direction: &str,
+        open_positions: &[OpenPosition],
+    ) -> Result<(), String> {
+        // Cap A: same-instrument, same-direction stacking
+        let max_same = self.config.max_same_direction_per_instrument;
+        if max_same > 0 {
+            let same_dir = open_positions
+                .iter()
+                .filter(|p| p.epic == epic && p.direction.eq_ignore_ascii_case(direction))
+                .count();
+            if same_dir >= max_same {
+                return Err(format!(
+                    "Correlated-exposure cap: {} already has {}/{} same-direction ({}) legs — pyramid rejected",
+                    get_instrument_name(epic),
+                    same_dir,
+                    max_same,
+                    direction
+                ));
+            }
+        }
+
+        // Cap B: net USD-direction exposure across the FX majors
+        let max_net = self.config.max_net_usd_direction_legs as i32;
+        if max_net > 0 {
+            if let Some(cand_pair_sign) = Self::usd_sign(epic) {
+                let dir_sign = |d: &str| if d.eq_ignore_ascii_case("buy") { 1 } else { -1 };
+                let net: i32 = open_positions
+                    .iter()
+                    .filter_map(|p| Self::usd_sign(&p.epic).map(|s| s * dir_sign(&p.direction)))
+                    .sum();
+                let new_net = net + cand_pair_sign * dir_sign(direction);
+                // Reject only trades that INCREASE net exposure beyond the cap.
+                if new_net.abs() > max_net && new_net.abs() > net.abs() {
+                    let dir_label = if new_net > 0 { "USD-long" } else { "USD-short" };
+                    return Err(format!(
+                        "Correlated-exposure cap: net {} across FX majors would reach {} legs (max {})",
+                        dir_label,
+                        new_net.abs(),
+                        max_net
                     ));
                 }
             }
@@ -1004,6 +1108,85 @@ mod tests {
 
         assert_eq!(rm.daily_pnl, 0.0);
         assert_eq!(rm.daily_trades, 0);
+    }
+
+    fn pos(epic: &str, direction: &str) -> OpenPosition {
+        OpenPosition {
+            epic: epic.to_string(),
+            direction: direction.to_string(),
+            size: 1.0,
+            entry_price: 1.0,
+            stop_loss: 0.9,
+            take_profit: 1.2,
+        }
+    }
+
+    #[test]
+    fn test_same_direction_cap_blocks_third_leg() {
+        let rm = RiskManager::new(RiskConfig::default()); // cap A default = 2
+        let open = vec![
+            pos("CS.D.EURUSD.CSD.IP", "buy"),
+            pos("CS.D.EURUSD.CSD.IP", "BUY"), // case-insensitive match
+        ];
+        // 3rd same-direction leg on the same epic → rejected
+        let err = rm
+            .check_correlated_exposure("CS.D.EURUSD.CSD.IP", "BUY", &open)
+            .unwrap_err();
+        assert!(err.contains("same-direction"), "unexpected reason: {err}");
+        // Opposite direction on the same epic is NOT capped by cap A
+        // (net-USD cap: 2x EURUSD buy = net USD-short 2; a sell reduces → allowed)
+        assert!(rm
+            .check_correlated_exposure("CS.D.EURUSD.CSD.IP", "SELL", &open)
+            .is_ok());
+        // Second leg (only 1 open) is allowed
+        assert!(rm
+            .check_correlated_exposure("CS.D.EURUSD.CSD.IP", "BUY", &open[..1])
+            .is_ok());
+    }
+
+    #[test]
+    fn test_net_usd_cap_blocks_fourth_correlated_leg() {
+        let rm = RiskManager::new(RiskConfig::default()); // cap B default = 3
+                                                          // Friday 2026-07-03 book shape: USDJPY sell x2 + EURUSD buy x1 = net USD-short 3
+        let open = vec![
+            pos("CS.D.USDJPY.CSD.IP", "sell"),
+            pos("CS.D.USDJPY.CSD.IP", "sell"),
+            pos("CS.D.EURUSD.CSD.IP", "buy"),
+        ];
+        // Another USD-short leg (EURUSD buy → net 4) → rejected
+        let err = rm
+            .check_correlated_exposure("CS.D.EURUSD.CSD.IP", "BUY", &open)
+            .unwrap_err();
+        assert!(err.contains("net USD-short"), "unexpected reason: {err}");
+        // GBPUSD buy is also USD-short → rejected too (cross-pair, not in old map)
+        assert!(rm
+            .check_correlated_exposure("CS.D.GBPUSD.CSD.IP", "BUY", &open)
+            .is_err());
+        // Exposure-REDUCING trade (EURUSD sell = USD-long) is always allowed
+        assert!(rm
+            .check_correlated_exposure("CS.D.EURUSD.CSD.IP", "SELL", &open)
+            .is_ok());
+        // Non-FX epic (GOLD) is not counted by cap B
+        assert!(rm
+            .check_correlated_exposure("CS.D.CFIGOLD.CFI.IP", "SELL", &open)
+            .is_ok());
+    }
+
+    #[test]
+    fn test_exposure_caps_disabled_when_zero() {
+        let mut config = RiskConfig::default();
+        config.max_same_direction_per_instrument = 0;
+        config.max_net_usd_direction_legs = 0;
+        let rm = RiskManager::new(config);
+        let open = vec![
+            pos("CS.D.USDJPY.CSD.IP", "sell"),
+            pos("CS.D.USDJPY.CSD.IP", "sell"),
+            pos("CS.D.USDJPY.CSD.IP", "sell"),
+            pos("CS.D.EURUSD.CSD.IP", "buy"),
+        ];
+        assert!(rm
+            .check_correlated_exposure("CS.D.USDJPY.CSD.IP", "SELL", &open)
+            .is_ok());
     }
 }
 
