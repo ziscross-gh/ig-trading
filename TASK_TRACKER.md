@@ -1,6 +1,6 @@
 # TASK_TRACKER.md — IG Trading Engine
 
-**Last updated:** 2026-06-30 (Incident RECURRED: Lightstreamer feed died at the 06-26 Fri close, no reconnect at the Sun reopen — engine blind ~3.5 days; the agent monitoring loop that should have caught it had also stalled. Fixed with an autonomous OS-level feed watchdog (launchd `com.igengine.feedwatchdog`, every 2 min). ⛔ PARAMETER FREEZE still in effect until 2026-07-03)
+**Last updated:** 2026-07-18 (Phase 19: GOLD-only forward test live, user-approved — EURUSD+USDJPY new entries suspended via `risk.entry_disabled_epics` after six-week analysis showed FX PF 0.56-0.58 (-10.3k combined) vs GOLD PF 1.19 (+2.5k). Phase 18 caps validated in production 07-07: first live block same day, CB trip+clear same day, no >=3-leg pyramid since.)
 **Current phase:** Production-ready + Active trading. VOLATILE regime live + cooldown system. Concurrent multi-position mode live. H1 gate dual bypass (cold-start + zero-signal).
 **Current focus:** 🤖 Engine live & trading | 📊 Multi-position mode: max 3/instrument at 1/3 size | 🔄 Regime cooldown active (7-day VOLATILE → relaxed SL/TP) | 🕐 Trading hours: 07:00–20:00 UTC only | 🚪 H1 gate: VOLATILE bypass for 0-signal & cold-start
 
@@ -33,6 +33,49 @@ streaming shutdown when no tick for N min → force a fresh reconnect). Depends 
 `lightstreamer-client` 0.1.x crate honoring the shutdown notify mid-blocked-read; needs weekend
 validation and conservative thresholds to avoid false-positive reconnect storms. The monitoring
 auto-restart is the reliable backstop until then.
+
+---
+
+## Phase 19 — GOLD-Only Forward Test (✅ live 2026-07-18, user-approved)
+
+> **Finding (six weeks of data, 06-05 → 07-18):** balance +8,278 total but ALL of it from two
+> trend bursts; flat-to-down since the 07-01 peak. Per-instrument: GOLD PF 1.19 (+2.5k) vs
+> EURUSD PF 0.58 (−5.3k) and USDJPY PF 0.56 (−5.0k) — the FX pairs consumed more than the
+> entire account gain. Economics: 20 TPs (avg +945) carry 210 stops (avg −127); win rate 34%;
+> 49 BE scratches paying costs. The engine has no baseline edge in FX chop.
+
+**Shipped:** `risk.entry_disabled_epics = ["CS.D.EURUSD.CSD.IP", "CS.D.USDJPY.CSD.IP"]`
+(default.toml) enforced as Layer 0b in `check_trade` — NEW entries rejected (`Entry-disabled
+epic:` log, digest 17F `fx-suspended blocks`); feeds + existing FX positions unaffected.
+Unit-tested; reversible by emptying the list.
+
+**Evaluate ≈2026-08-01:** GOLD-only P&L/PF vs the FX-included baseline. Queued follow-ups if
+extending: H1-gate bypass restriction (the chop-entry door), BE-snap sterilization review
+(18% scratch rate), hourly balance snapshot logging (OPU log misses REST-path winners — the
+visible-close ledger says −7.8k while balance truth says +8.3k).
+
+---
+
+## Phase 18 — Correlated-Exposure Caps (✅ 2026-07-07, user-approved, freeze-end item #1)
+
+> **The pattern:** every major loss episode 2026-06-24 → 2026-07-06 was ONE directional opinion
+> entered 3–5× that stopped out as a single cascade: USDJPY −716 (06-24), GOLD −736 (06-25),
+> USDJPY −911 (07-01), USD-short 5-leg −939 (07-03), GOLD 3-leg −879 (07-06). The old
+> `check_correlated_pairs` map never covered USDJPY↔EURUSD and ignores direction entirely;
+> `max_positions_per_instrument=3` is exactly why pyramids stop at 3 legs. The OS exposure
+> watchdog (PR #12) Telegram-flagged each instance hours ahead — detection existed, nothing blocked.
+
+**Shipped:** `check_trade` Layer 4b (`risk/mod.rs::check_correlated_exposure`), config-driven:
+- **Cap A** `max_same_direction_per_instrument = 2` — rejects the 3rd same-direction leg per epic.
+- **Cap B** `max_net_usd_direction_legs = 3` — rejects trades pushing |net USD legs| past 3 across
+  USDJPY/EURUSD/GBPUSD/AUDUSD (sign map in sync with `scripts/exposure_watchdog.sh`);
+  exposure-reducing trades always allowed.
+- Rejections log `Correlated-exposure cap:`; digest 17F line shows `exposure-cap blocks N`.
+- Unit tests replay the 07-03 book shape (3 tests); `default.toml` keys explicit; 0 = disable.
+
+**Expected impact:** on the five recorded instances the caps cut each cascade ~40–60% while first
+and second entries (where trend profit concentrates) are untouched. Evaluate per-instance at the
+next weekly review.
 
 ---
 

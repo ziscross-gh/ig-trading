@@ -477,6 +477,8 @@ impl Default for EngineConfig {
                 max_daily_trades: 20,
                 max_open_positions: 9,
                 max_positions_per_instrument: 3,
+                max_same_direction_per_instrument: 2,
+                max_net_usd_direction_legs: 3,
                 max_correlated_positions: 1,
                 max_margin_usage_pct: 30.0,
                 min_risk_reward: 1.5,
@@ -503,6 +505,7 @@ impl Default for EngineConfig {
                 news_blackout_mins: 15,
                 macro_events: vec![], // default.toml populates these via TOML; overridden on load
                 allow_weekend_trading: false,
+                entry_disabled_epics: vec![],
             },
             strategies: StrategiesConfig {
                 min_consensus: 2,

@@ -175,6 +175,24 @@ Values below mirror `config/default.toml` — if they disagree, the TOML wins; f
 - Max weekly drawdown: 5%
 - Max open positions: 9 (3 per instrument × 3 instruments)
 - Max positions per instrument: 3 (each 1/3 normal size — same total risk)
+- **Correlated-exposure caps (Phase 18, live 2026-07-07, user-approved):** every major loss
+  2026-06-24 → 2026-07-06 (−716, −736, −911, −939, −879) was ONE directional bet entered 3–5×
+  that cascaded on a single reversal. Two caps in `check_trade` Layer 4b (`risk/mod.rs
+  check_correlated_exposure`):
+  - Cap A `max_same_direction_per_instrument = 2` — rejects the 3rd same-direction leg on one
+    epic (opposite-direction legs not counted; overall per-epic total still governed above).
+  - Cap B `max_net_usd_direction_legs = 3` — rejects trades pushing |net USD-direction legs|
+    beyond 3 across USDJPY/EURUSD/GBPUSD/AUDUSD (buy USDJPY ≡ sell EURUSD ≡ USD-long; sign map
+    must stay in sync with `scripts/exposure_watchdog.sh`). Exposure-reducing trades always pass.
+  - Rejections log `Correlated-exposure cap:` (warn) — counted in the digest 17F line as
+    `exposure-cap blocks`. Set either key to 0 in TOML to disable.
+- **GOLD-only forward test (Phase 19, live 2026-07-18, user-approved):** NEW entries on
+  EURUSD + USDJPY are suspended via `risk.entry_disabled_epics` in default.toml (Layer 0b in
+  `check_trade`). Rationale: six-week per-instrument record GOLD PF 1.19 (+2.5k) vs EURUSD
+  0.58 (−5.3k) / USDJPY 0.56 (−5.0k) — the FX pairs consumed more than the account's entire
+  gain. Feeds stay subscribed; existing FX positions close normally; only fresh entries are
+  rejected (logged `Entry-disabled epic:`, digest 17F `fx-suspended blocks`). Re-enable by
+  emptying the TOML list. Evaluate after ~2 weeks (≈2026-08-01) on GOLD-only P&L.
 - Max margin usage: 30%
 - Min risk/reward: 2.5 (⚠️ any SL widening must scale TP or the gate silently rejects)
 - Circuit breaker (Phase 17.H — wired into the live gate; was **dead** before 2026-06-16):
