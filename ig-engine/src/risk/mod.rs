@@ -207,6 +207,13 @@ pub struct RiskConfig {
     /// Set true only when weekend-specific epics (e.g. IG weekend gold) are in use.
     #[serde(default)]
     pub allow_weekend_trading: bool,
+    /// Epics whose NEW entries are suspended (Phase 19, 2026-07-18, user-approved
+    /// GOLD-only forward test). Existing positions on these epics are unaffected —
+    /// feeds stay subscribed and open legs are managed/closed normally; only fresh
+    /// entries are rejected at the risk gate. Six weeks of data: GOLD PF 1.19 vs
+    /// EURUSD 0.58 / USDJPY 0.56 (the FX pairs lost ~10.3k combined). Empty = none.
+    #[serde(default)]
+    pub entry_disabled_epics: Vec<String>,
 }
 
 impl Default for RiskConfig {
@@ -271,6 +278,7 @@ impl Default for RiskConfig {
                 },
             ],
             allow_weekend_trading: false, // weekday spot only — enable when weekend epics are active
+            entry_disabled_epics: Vec::new(),
         }
     }
 }
@@ -393,6 +401,19 @@ impl RiskManager {
         if epic.contains("SUNGOLD") {
             let reason = format!(
                 "PERMANENT BLOCK: {} rejected — SUNGOLD disabled after 2026-03-15 sizing catastrophe",
+                epic
+            );
+            warn!("{}", reason);
+            return RiskVerdict::Rejected(reason);
+        }
+
+        // Layer 0b: Config-suspended epics (Phase 19, 2026-07-18). NEW entries
+        // only — existing positions keep their feeds and close normally. Used
+        // for the user-approved GOLD-only forward test (EURUSD/USDJPY suspended:
+        // six-week PF 0.58/0.56 vs GOLD 1.19). Reversible in default.toml.
+        if self.config.entry_disabled_epics.iter().any(|e| e == epic) {
+            let reason = format!(
+                "Entry-disabled epic: {} rejected — suspended via risk.entry_disabled_epics (GOLD-only forward test)",
                 epic
             );
             warn!("{}", reason);
@@ -1170,6 +1191,61 @@ mod tests {
         assert!(rm
             .check_correlated_exposure("CS.D.CFIGOLD.CFI.IP", "SELL", &open)
             .is_ok());
+    }
+
+    #[test]
+    fn test_entry_disabled_epics_block_new_entries() {
+        let mut config = RiskConfig::default();
+        config.entry_disabled_epics = vec![
+            "CS.D.EURUSD.CSD.IP".to_string(),
+            "CS.D.USDJPY.CSD.IP".to_string(),
+        ];
+        let mut rm = RiskManager::new(config);
+        let account = AccountInfo {
+            balance: 10000.0,
+            equity: 10000.0,
+            available_margin: 5000.0,
+        };
+        // Suspended epic → rejected with the entry-disabled reason
+        let verdict = rm.check_trade(
+            "CS.D.EURUSD.CSD.IP",
+            "buy",
+            1.1000,
+            1.0900,
+            1.1300,
+            None,
+            &account,
+            &[],
+            "test",
+        );
+        match verdict {
+            RiskVerdict::Rejected(reason) => {
+                assert!(
+                    reason.contains("Entry-disabled epic"),
+                    "wrong reason: {reason}"
+                )
+            }
+            _ => panic!("suspended epic should be rejected"),
+        }
+        // Non-listed epic must NOT hit the entry-disabled layer (may fail later
+        // layers, but never with the entry-disabled reason)
+        let verdict = rm.check_trade(
+            "CS.D.CFIGOLD.CFI.IP",
+            "buy",
+            4000.0,
+            3980.0,
+            4060.0,
+            None,
+            &account,
+            &[],
+            "test",
+        );
+        if let RiskVerdict::Rejected(reason) = &verdict {
+            assert!(
+                !reason.contains("Entry-disabled epic"),
+                "GOLD must not be entry-disabled: {reason}"
+            );
+        }
     }
 
     #[test]

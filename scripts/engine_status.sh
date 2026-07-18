@@ -81,6 +81,7 @@ day, path = os.environ["D"], os.environ["LOG"]
 fills, approvals, closes = 0, [], []
 overrides, besnaps, gate_blocks, bypasses, rr_rejects = [], 0, 0, 0, 0
 exposure_caps = []  # Phase 18 correlated-exposure cap rejections
+fx_suspended = 0    # Phase 19 entry-disabled epic rejections (GOLD-only forward test)
 reconciled = []  # guaranteed-stop closes recovered by the accounting fix
 err_decimal = err_panic = err_other = e403 = 0
 consensus = defaultdict(int)
@@ -118,6 +119,8 @@ with open(path, errors="replace") as f:
             rr_rejects += 1
         elif "Correlated-exposure cap" in m:
             exposure_caps.append(f"{ts} {m[:110]}")
+        elif "Entry-disabled epic" in m:
+            fx_suspended += 1
         elif "Bar analysis:" in m:
             mt = re.search(r"(\d)/(\d) fired", m)
             if mt:
@@ -146,7 +149,7 @@ for c in closes[-5:]:
 for a in approvals[-3:]:
     print(f"  appr  {a}")
 print(f"M15: consensus {dict(consensus) or 'none'} | H1-gate blocks {gate_blocks} | bypasses {bypasses}")
-print(f"17F: SL/TP overrides {len(overrides)} | BE snaps {besnaps} | RR rejects {rr_rejects} | exposure-cap blocks {len(exposure_caps)}" + (f"\n  last override: {overrides[-1]}" if overrides else ""))
+print(f"17F: SL/TP overrides {len(overrides)} | BE snaps {besnaps} | RR rejects {rr_rejects} | exposure-cap blocks {len(exposure_caps)} | fx-suspended blocks {fx_suspended}" + (f"\n  last override: {overrides[-1]}" if overrides else ""))
 if exposure_caps:
     print(f"  last cap block: {exposure_caps[-1]}")
 print(f"ERRORS: decimal {err_decimal} | panic {err_panic} | other {err_other} | 403-quota {e403} (expected)")

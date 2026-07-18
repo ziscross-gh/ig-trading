@@ -505,6 +505,7 @@ impl Default for EngineConfig {
                 news_blackout_mins: 15,
                 macro_events: vec![], // default.toml populates these via TOML; overridden on load
                 allow_weekend_trading: false,
+                entry_disabled_epics: vec![],
             },
             strategies: StrategiesConfig {
                 min_consensus: 2,

@@ -1,6 +1,6 @@
 # TASK_TRACKER.md — IG Trading Engine
 
-**Last updated:** 2026-07-07 (Phase 18: correlated-exposure caps live, user-approved — max 2 same-direction legs/instrument + max 3 net USD-direction legs across FX majors. Freeze ended 2026-07-03; this was the #1 freeze-end item after 5 live cascade instances 06-24→07-06 totalling ~−4,180. Also: feed watchdog scored its first fully autonomous production save Mon 07-06 20:24 UTC.)
+**Last updated:** 2026-07-18 (Phase 19: GOLD-only forward test live, user-approved — EURUSD+USDJPY new entries suspended via `risk.entry_disabled_epics` after six-week analysis showed FX PF 0.56-0.58 (-10.3k combined) vs GOLD PF 1.19 (+2.5k). Phase 18 caps validated in production 07-07: first live block same day, CB trip+clear same day, no >=3-leg pyramid since.)
 **Current phase:** Production-ready + Active trading. VOLATILE regime live + cooldown system. Concurrent multi-position mode live. H1 gate dual bypass (cold-start + zero-signal).
 **Current focus:** 🤖 Engine live & trading | 📊 Multi-position mode: max 3/instrument at 1/3 size | 🔄 Regime cooldown active (7-day VOLATILE → relaxed SL/TP) | 🕐 Trading hours: 07:00–20:00 UTC only | 🚪 H1 gate: VOLATILE bypass for 0-signal & cold-start
 
@@ -33,6 +33,26 @@ streaming shutdown when no tick for N min → force a fresh reconnect). Depends 
 `lightstreamer-client` 0.1.x crate honoring the shutdown notify mid-blocked-read; needs weekend
 validation and conservative thresholds to avoid false-positive reconnect storms. The monitoring
 auto-restart is the reliable backstop until then.
+
+---
+
+## Phase 19 — GOLD-Only Forward Test (✅ live 2026-07-18, user-approved)
+
+> **Finding (six weeks of data, 06-05 → 07-18):** balance +8,278 total but ALL of it from two
+> trend bursts; flat-to-down since the 07-01 peak. Per-instrument: GOLD PF 1.19 (+2.5k) vs
+> EURUSD PF 0.58 (−5.3k) and USDJPY PF 0.56 (−5.0k) — the FX pairs consumed more than the
+> entire account gain. Economics: 20 TPs (avg +945) carry 210 stops (avg −127); win rate 34%;
+> 49 BE scratches paying costs. The engine has no baseline edge in FX chop.
+
+**Shipped:** `risk.entry_disabled_epics = ["CS.D.EURUSD.CSD.IP", "CS.D.USDJPY.CSD.IP"]`
+(default.toml) enforced as Layer 0b in `check_trade` — NEW entries rejected (`Entry-disabled
+epic:` log, digest 17F `fx-suspended blocks`); feeds + existing FX positions unaffected.
+Unit-tested; reversible by emptying the list.
+
+**Evaluate ≈2026-08-01:** GOLD-only P&L/PF vs the FX-included baseline. Queued follow-ups if
+extending: H1-gate bypass restriction (the chop-entry door), BE-snap sterilization review
+(18% scratch rate), hourly balance snapshot logging (OPU log misses REST-path winners — the
+visible-close ledger says −7.8k while balance truth says +8.3k).
 
 ---
 

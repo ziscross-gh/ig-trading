@@ -55,6 +55,11 @@ active experiments, pending decisions) — everything stable lives here.
   behaviour — report the count and what was blocked (grep `Correlated-exposure
   cap` in the log), don't escalate. If a pyramid ≥3 legs or ≥4 net USD legs
   still APPEARS in open positions, the cap failed — escalate that.
+- `fx-suspended blocks N` in the 17F line (Phase 19, live 2026-07-18):
+  GOLD-only forward test — NEW EURUSD/USDJPY entries are rejected
+  (`Entry-disabled epic` in the log). Blocks are desired. Existing FX legs may
+  still appear and close normally. If a NEW FX position OPENS after
+  2026-07-18, the suspension failed — escalate. Evaluate the test ≈2026-08-01.
 - Signals repeatedly blocked (H1 gate, trading hours) — count them; they feed
   the standing investigation queue.
 
