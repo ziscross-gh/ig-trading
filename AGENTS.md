@@ -193,6 +193,17 @@ Values below mirror `config/default.toml` — if they disagree, the TOML wins; f
   gain. Feeds stay subscribed; existing FX positions close normally; only fresh entries are
   rejected (logged `Entry-disabled epic:`, digest 17F `fx-suspended blocks`). Re-enable by
   emptying the TOML list. Evaluate after ~2 weeks (≈2026-08-01) on GOLD-only P&L.
+- **Bypass ADX floor (Phase 20, live 2026-07-23, user-approved):** the VOLATILE H1-zero and
+  cold-start bypasses in `analysis.rs` let M15 signals through with NO H1 direction
+  confirmation. A 6-week GOLD backtest showed those bypass entries are net-negative below
+  ADX ~20 (chop churn, ~14% win) and only profitable in real trends (ADX ≥ 25, ~40% win) —
+  and strength does NOT separate winners from losers (the +952 winner fired at strength 8.07;
+  the two biggest losers at 9.0). Fix: `strategies.bypass_min_adx = 22.0` gates both bypass
+  paths (ADX source: H1, M15 fallback — the same source as the price-slope path). Backtest:
+  removed 37 chop trades, kept 11/13 TP winners, est. +5,155 over the window. Logged
+  `Bypass ADX floor:`, digest 17F `bypass-adx blocks`. Set `bypass_min_adx = 0.0` to disable.
+  NOTE: backtest ADX was reconstructed from logged H1 candles (approximate) and is a
+  trade-removal counterfactual — direction is robust, exact magnitude is not.
 - Max margin usage: 30%
 - Min risk/reward: 2.5 (⚠️ any SL widening must scale TP or the gate silently rejects)
 - Circuit breaker (Phase 17.H — wired into the live gate; was **dead** before 2026-06-16):

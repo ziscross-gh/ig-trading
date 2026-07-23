@@ -42,6 +42,9 @@ fn default_m15_min_entry_spacing_secs() -> i64 {
 fn default_require_h1_confirmation() -> bool {
     true
 }
+fn default_bypass_min_adx() -> f64 {
+    22.0
+} // Phase 20 — no-H1 bypass entries need a real trend (ADX>=22); below ~20 is chop churn
 fn default_regime_cooldown_days() -> Option<u64> {
     Some(7)
 }
@@ -190,6 +193,16 @@ pub struct StrategiesConfig {
     /// has no data. Default: true.
     #[serde(default = "default_require_h1_confirmation")]
     pub require_h1_confirmation: bool,
+
+    /// Minimum ADX required to allow a VOLATILE-regime H1 bypass entry (the H1-zero and
+    /// cold-start paths that trade on M15 strength alone, with NO H1 direction confirmation).
+    /// Phase 20: a 6-week GOLD backtest showed those bypass entries are net-negative below
+    /// ADX ~20 (chop churn, ~14% win rate) and only profitable in real trends (ADX >= 25,
+    /// ~40% win rate). This floor blocks no-trend churning while keeping the trend-burst
+    /// winners. Default: 22.0. Set to 0.0 to disable (pre-Phase-20 behaviour).
+    /// ADX source: H1 snapshot, M15 fallback when H1 not yet warmed.
+    #[serde(default = "default_bypass_min_adx")]
+    pub bypass_min_adx: f64,
 
     // ── Regime cooldown ─────────────────────────────────────────────────────
     // When VOLATILE persists for many days, the tight SL/TP and BE snap become
@@ -664,6 +677,7 @@ impl Default for EngineConfig {
                 volatile_atr_tp_multiplier: 2.5,
                 post_trade_cooldown_secs: 1800,
                 require_h1_confirmation: true,
+                bypass_min_adx: 22.0,
                 regime_cooldown_days: Some(7),
                 regime_cooldown_sl_multiplier: Some(1.25),
                 regime_cooldown_tp_multiplier: Some(3.0),

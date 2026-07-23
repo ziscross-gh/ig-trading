@@ -83,6 +83,14 @@ volatile_atr_tp_multiplier = 2.5   # Phase 15.D — achievable TP for VOLATILE w
 post_trade_cooldown_secs = 300     # Phase 15.E — block re-entry on same epic for 5 min after any TP/SL close (reduced from 30 min to allow concurrent entries)
 require_h1_confirmation = true     # Phase 16.A — block M15 cold-start trades until H1 has established a direction
 
+# Phase 20 — ADX floor for no-H1 bypass entries. The VOLATILE H1-zero / cold-start
+# bypasses trade on M15 strength alone with NO H1 direction confirmation. A 6-week GOLD
+# backtest (06-05→07-23) showed those entries are net-negative below ADX ~20 (chop churn,
+# ~14% win) and only profitable in real trends (ADX>=25, ~40% win). Floor of 22 removed
+# 37 chop trades and kept 11/13 TP winners (est. +5,155 over the window). ADX source: H1,
+# M15 fallback. Set to 0.0 to disable (restore pre-Phase-20 behaviour).
+bypass_min_adx = 22.0
+
 # Regime cooldown — relax VOLATILE restrictions after prolonged VOLATILE persistence.
 # When VOLATILE lasts > regime_cooldown_days, the tight SL/TP and BE snap become
 # counterproductive. Cooldown uses intermediate multipliers between VOLATILE and normal.
