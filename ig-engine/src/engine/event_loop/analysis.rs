@@ -13,6 +13,15 @@ use crate::risk::RiskManager;
 use crate::strategy::ensemble::EnsembleVoter;
 use crate::strategy::traits::{M15Strategy, Strategy};
 
+/// Phase 20: decide whether a no-H1 VOLATILE bypass entry has enough trend behind it.
+/// The H1-zero / cold-start bypasses trade on M15 strength alone with no H1 direction
+/// confirmation; a 6-week GOLD backtest showed they only pay in real trends. A floor of
+/// `min_adx <= 0.0` disables the gate (pre-Phase-20 behaviour); otherwise `adx` must
+/// meet the floor. Kept as a pure fn so the threshold logic is unit-testable.
+fn adx_allows_bypass(min_adx: f64, adx: f64) -> bool {
+    min_adx <= 0.0 || adx >= min_adx
+}
+
 /// Analyze one or more markets and potentially execute trades
 #[allow(clippy::too_many_arguments)]
 // TODO: bundle args into an AnalysisContext struct to reduce parameter count
@@ -1704,6 +1713,14 @@ pub async fn analyze_market_m15(
                     "[M15] [{}] H1 gate check: regime={}, strength={:.2}, bypass=false",
                     epic, regime_str, ensemble_signal.strength
                 );
+                // Phase 20: ADX floor for no-H1 bypass entries. The VOLATILE H1-zero and
+                // cold-start bypasses below trade on M15 strength alone with NO H1 direction
+                // confirmation — a 6-week GOLD backtest showed those entries are net-negative
+                // below ADX ~20 (chop churn) and only profitable in real trends (ADX >= 25).
+                // ADX source matches the price-slope path: H1 snapshot, M15 fallback.
+                let bypass_adx = h1_snap.adx.or(m15_snap.adx).unwrap_or(0.0);
+                let adx_ok_for_bypass =
+                    adx_allows_bypass(config.strategies.bypass_min_adx, bypass_adx);
                 let blocked_reason: Option<String> = {
                     let s = state.read().await;
                     match s.markets.h1_bias.get(epic.as_str()) {
@@ -1714,13 +1731,25 @@ pub async fn analyze_market_m15(
                             const VOLATILE_COLD_START_BYPASS_STRENGTH: f64 = 8.0;
                             if is_volatile_regime
                                 && ensemble_signal.strength >= VOLATILE_COLD_START_BYPASS_STRENGTH
+                                && adx_ok_for_bypass
                             {
                                 tracing::info!(
-                                    "[M15] {} VOLATILE cold-start bypass: H1 not warmed, allowing strong signal (strength={:.2})",
+                                    "[M15] {} VOLATILE cold-start bypass: H1 not warmed, allowing strong signal (strength={:.2}, ADX={:.1})",
                                     epic,
-                                    ensemble_signal.strength
+                                    ensemble_signal.strength,
+                                    bypass_adx
                                 );
                                 None
+                            } else if is_volatile_regime
+                                && ensemble_signal.strength >= VOLATILE_COLD_START_BYPASS_STRENGTH
+                            {
+                                // Strength qualified but ADX below floor — no-trend chop (Phase 20).
+                                Some(format!(
+                                    "Bypass ADX floor: cold-start ADX {:.1} < {:.1} — no-trend chop, blocking M15 {:?}",
+                                    bypass_adx,
+                                    config.strategies.bypass_min_adx,
+                                    ensemble_signal.direction
+                                ))
                             } else if config.strategies.require_h1_confirmation {
                                 Some(format!(
                                     "H1 direction gate: no H1 data yet (cold start) — blocking M15 {:?} until H1 warms up",
@@ -1737,14 +1766,26 @@ pub async fn analyze_market_m15(
                             const VOLATILE_BYPASS_STRENGTH: f64 = 8.0;
                             if is_volatile_regime
                                 && ensemble_signal.strength >= VOLATILE_BYPASS_STRENGTH
+                                && adx_ok_for_bypass
                             {
                                 tracing::info!(
-                                    "[M15] {} VOLATILE H1-zero bypass: H1 has 0 signals but strength={:.2} >= {}, allowing trade",
+                                    "[M15] {} VOLATILE H1-zero bypass: H1 has 0 signals but strength={:.2} >= {} and ADX={:.1}, allowing trade",
                                     epic,
                                     ensemble_signal.strength,
-                                    VOLATILE_BYPASS_STRENGTH
+                                    VOLATILE_BYPASS_STRENGTH,
+                                    bypass_adx
                                 );
                                 None
+                            } else if is_volatile_regime
+                                && ensemble_signal.strength >= VOLATILE_BYPASS_STRENGTH
+                            {
+                                // Strength qualified but ADX below floor — no-trend chop (Phase 20).
+                                Some(format!(
+                                    "Bypass ADX floor: H1-zero ADX {:.1} < {:.1} — no-trend chop, blocking M15 {:?}",
+                                    bypass_adx,
+                                    config.strategies.bypass_min_adx,
+                                    ensemble_signal.direction
+                                ))
                             } else if config.strategies.require_h1_confirmation {
                                 Some(format!(
                                     "H1 direction gate: H1 total signals = 0 (direction unknown) — blocking M15 {:?}",
@@ -2099,4 +2140,32 @@ fn read_gold_sentiment(
         trailing_stop_distance: None,
         timestamp: Utc::now(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adx_allows_bypass;
+
+    // Phase 20 — ADX floor on the no-H1 VOLATILE bypass. Backtest sweet spot = 22.0:
+    // below the floor is chop churn (net-negative), at/above it is a real trend.
+    #[test]
+    fn adx_floor_blocks_chop_and_allows_trend() {
+        let floor = 22.0;
+        // Chop: ADX below the floor — bypass must be blocked.
+        assert!(!adx_allows_bypass(floor, 7.1)); // 07-20 chop entry (real losing trade)
+        assert!(!adx_allows_bypass(floor, 17.4)); // 15-20 bucket: worst bucket (-2,656)
+        assert!(!adx_allows_bypass(floor, 21.9)); // just under the floor
+                                                  // Trend: ADX at/above the floor — bypass allowed (keeps the winners).
+        assert!(adx_allows_bypass(floor, 22.0)); // exactly at floor
+        assert!(adx_allows_bypass(floor, 44.0)); // 07-21 18:45 BUY, the +952 TP winner
+        assert!(adx_allows_bypass(floor, 25.3)); // 07-09 winner (ADX 25.3)
+    }
+
+    #[test]
+    fn adx_floor_zero_disables_gate() {
+        // min_adx <= 0.0 restores pre-Phase-20 behaviour: any ADX passes.
+        assert!(adx_allows_bypass(0.0, 0.0));
+        assert!(adx_allows_bypass(0.0, 5.0));
+        assert!(adx_allows_bypass(-1.0, 1.0));
+    }
 }

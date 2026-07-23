@@ -60,6 +60,16 @@ active experiments, pending decisions) — everything stable lives here.
   (`Entry-disabled epic` in the log). Blocks are desired. Existing FX legs may
   still appear and close normally. If a NEW FX position OPENS after
   2026-07-18, the suspension failed — escalate. Evaluate the test ≈2026-08-01.
+- `bypass-adx blocks N` in the 17F line (Phase 20, live 2026-07-23):
+  no-H1 VOLATILE bypass entries rejected because ADX < `bypass_min_adx` (22.0) —
+  i.e. an M15 signal with no H1 direction confirmation that arrived in no-trend
+  chop (`Bypass ADX floor` in the log). Blocks are desired — they're the
+  chop-churn entries the 6-week backtest showed were net-negative. Report the
+  count; don't escalate. This is expected to be the highest-volume new counter
+  since the H1-zero bypass was the dominant GOLD entry path (10/12 last week).
+  Watch instead for the inverse: if GOLD entries keep firing AND losing during
+  low-ADX periods, the floor isn't gating (check `Bypass ADX floor` is present
+  in the log) — flag it. Evaluate alongside GOLD-only ≈2026-08-01.
 - Signals repeatedly blocked (H1 gate, trading hours) — count them; they feed
   the standing investigation queue.
 

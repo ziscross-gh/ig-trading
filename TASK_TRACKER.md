@@ -1,6 +1,6 @@
 # TASK_TRACKER.md — IG Trading Engine
 
-**Last updated:** 2026-07-18 (Phase 19: GOLD-only forward test live, user-approved — EURUSD+USDJPY new entries suspended via `risk.entry_disabled_epics` after six-week analysis showed FX PF 0.56-0.58 (-10.3k combined) vs GOLD PF 1.19 (+2.5k). Phase 18 caps validated in production 07-07: first live block same day, CB trip+clear same day, no >=3-leg pyramid since.)
+**Last updated:** 2026-07-23 (Phase 20: ADX floor on the no-H1 VOLATILE bypass live, user-approved — `strategies.bypass_min_adx = 22.0`. 6-week GOLD backtest showed bypass entries net-negative below ADX ~20 chop, edge only in real trends (ADX≥25); strength was anti-predictive (the +952 winner fired at strength 8.07, biggest losers at 9.0). Deployed 08:44 UTC while flat. Phase 19 GOLD-only still live — fx-suspended blocks climbing as designed. Evaluate GOLD-only + Phase 20 ≈2026-08-01.)
 **Current phase:** Production-ready + Active trading. VOLATILE regime live + cooldown system. Concurrent multi-position mode live. H1 gate dual bypass (cold-start + zero-signal).
 **Current focus:** 🤖 Engine live & trading | 📊 Multi-position mode: max 3/instrument at 1/3 size | 🔄 Regime cooldown active (7-day VOLATILE → relaxed SL/TP) | 🕐 Trading hours: 07:00–20:00 UTC only | 🚪 H1 gate: VOLATILE bypass for 0-signal & cold-start
 
@@ -33,6 +33,40 @@ streaming shutdown when no tick for N min → force a fresh reconnect). Depends 
 `lightstreamer-client` 0.1.x crate honoring the shutdown notify mid-blocked-read; needs weekend
 validation and conservative thresholds to avoid false-positive reconnect storms. The monitoring
 auto-restart is the reliable backstop until then.
+
+---
+
+## Phase 20 — ADX Floor on the No-H1 Bypass (✅ live 2026-07-23, user-approved)
+
+> **Trigger:** the first GOLD-only week (07-19 → 07-22) lost −2,082 (balance-confirmed, log
+> complete this window — no hidden winners) with only **1 TP in 18 closes**. Investigation of
+> the H1-gate bypass — the "chop-entry door" queued in Phase 19 — found **10 of 12 GOLD
+> entries** came through the **VOLATILE H1-zero bypass**, which trades on M15 strength alone
+> with NO H1 direction confirmation. The trend-confirming ADX price-slope bypass fired **0×**
+> (GOLD's ADX never crossed the trend-lock threshold → not trending → churn).
+
+> **Key finding — strength is the WRONG lever (anti-predictive):** the single +952 TP winner
+> fired at strength **8.07** (lowest tier); the two biggest losers (−371, −370) at **9.0**.
+> Raising the strength bar would have deleted the winner and kept the losers — the same trap
+> as pulling the TP in. The real discriminator is **trend presence (ADX)**.
+
+> **Backtest (6 weeks, 06-05 → 07-23, 89 GOLD trades, ADX reconstructed from logged H1
+> candles):** bypass trades by ADX bucket — ADX 0-15: 13% win, −1,300 · 15-20: 15% win,
+> −2,656 · 20-25: 20% win, −530 · 25-30: 44% win, +923 · 30+: 36% win, +2,172. Edge flips
+> cleanly at ADX ~20-25. Non-bypass H1-confirmed trades: 50% win, +105 avg (the good ones).
+
+**Shipped:** `strategies.bypass_min_adx = 22.0` (default.toml), gating both VOLATILE bypass
+paths (H1-zero + cold-start) in `analysis.rs` via pure helper `adx_allows_bypass` (unit-tested).
+ADX source: H1 snapshot, M15 fallback. Logged `Bypass ADX floor:`; digest 17F `bypass-adx
+blocks`. Backtest at floor 22: removed 37 chop trades, kept 11/13 TP winners, est. +5,155 over
+the window. Reversible via `bypass_min_adx = 0.0`. Deployed 08:44 UTC while flat (0 positions).
+
+**Caveats (live-money honesty):** reconstructed ADX ≈ engine ADX (±2-3); trade-removal
+counterfactual ignores downstream sizing/spacing/CB interactions — direction robust, exact
+magnitude not; 13 winners total is a small sample. Evaluate with Phase 19 ≈2026-08-01.
+
+**Remaining queued follow-ups:** BE-snap sterilization review (18% scratch rate), hourly
+balance snapshot logging, delete vestigial `risk/mod.rs` RiskManager path.
 
 ---
 
